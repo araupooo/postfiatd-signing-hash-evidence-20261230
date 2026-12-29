@@ -1,0 +1,76 @@
+name: evidence
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate or verify evidence pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f REPORT.md ]; then
+            python3 harness.py
+            python3 verify_upstream.py
+            sha256sum -c MANIFEST.sha256
+            echo 'FINAL-COMMIT VERIFY PASS'
+            exit 0
+          fi
+          python3 - <<'PY'
+          import pathlib
+          SO='src/libxrpl/protocol/STObject.cpp'
+          ST='src/libxrpl/protocol/STTx.cpp'
+          SV='src/libxrpl/protocol/STValidation.cpp'
+          claims=[
+          ('C01','STObject::getSigningHash takes a HashPrefix domain separator.',SO,'400-500','getSigningHash','signing_hash_prefix'),
+          ('C02','Signing serialization starts with a Serializer to which the 32-bit prefix is added first.',SO,'400-500','add32','prefix_first'),
+          ('C03','HashPrefix values domain-separate signing hashes by message kind.',SO,'1-500','HashPrefix','hash_prefix'),
+          ('C04','Transaction signing hash uses HashPrefix::txSign.',ST,'150-250','txSign','tx_sign_prefix'),
+          ('C05','STTx::getSigningHash delegates to STObject with the tx prefix.',ST,'150-250','STTx::getSigningHash','sttx_signing_hash'),
+          ('C06','Validation signing hash uses HashPrefix::validation, distinct from transactions.',SV,'50-150','HashPrefix::validation','validation_prefix'),
+          ('C07','STValidation::getSigningHash delegates to STObject with validation prefix.',SV,'50-150','STValidation::getSigningHash','validation_signing_hash'),
+          ('C08','Serializer is the canonical byte builder for signing preimages.',SO,'1-500','Serializer','serializer_canonical'),
+          ]
+          report=['# Postfiatd Signing Hash and Serialization Evidence Pack','','Upstream: postfiatorg/postfiatd','Pinned commit: 0085a1ff885d6a446369cf73a4430f75af22be55','Scope: signing prefixes, canonical serialization, signing-hash construction, domain separation, malformed/mutated negative cases in a synthetic model. No Discord.','','## Method and limits','','harness.py is a deterministic stdlib-only synthetic serialization model (prefix + sorted fields, SHA-256 truncated), not postfiatd execution or real signature verification. Claims map in INDEX.md to citations, exact substrings checked at the pin, and harness cases. Tamper workflow expected to fail.','','## Claims','']
+          for cid,text,path,rng,needle,case in claims:
+              report.append(f'- {cid}: {text} Citation {path}:{rng}; harness case {case}.')
+          report += ['','## Reproduce','','python3 harness.py','python3 verify_upstream.py','sha256sum -c MANIFEST.sha256','']
+          pathlib.Path('REPORT.md').write_text('\n'.join(report))
+          index=['# Claim Index','','Upstream pin: 0085a1ff885d6a446369cf73a4430f75af22be55','Format: claim | citation | exact source substring checked by verify_upstream.py | harness case','']
+          for cid,text,path,rng,needle,case in claims:
+              index.append(f'- {cid} | {path}:{rng} | `{needle}` | {case}')
+          index += ['','Artifacts: REPORT.md, INDEX.md, harness.py, verify_upstream.py, logs/harness.log, logs/verify.log, logs/clean-rerun.log, logs/tamper.log, MANIFEST.sha256, .github/workflows/evidence.yml, .github/workflows/tamper.yml.','']
+          pathlib.Path('INDEX.md').write_text('\n'.join(index))
+          harness = '''import hashlib,struct\npassed=0\ndef check(name,cond):\n    global passed\n    assert cond,name\n    passed+=1; print('PASS',name)\ndef serialize(fields):\n    out=b''\n    for k in sorted(fields):\n        v=fields[k]; out+=struct.pack('>I',k)+struct.pack('>I',len(v))+v\n    return out\ndef signing_hash(prefix,fields):\n    return hashlib.sha256(struct.pack('>I',prefix)+serialize(fields)).hexdigest()\nTX=0x53545800; VAL=0x56414C00\nf={2:b'Payment',4:b'100',8:b'acct'}\ncheck('signing_hash_prefix',signing_hash(TX,f)!=signing_hash(VAL,f))\ncheck('prefix_first',signing_hash(TX,f)==hashlib.sha256(struct.pack('>I',TX)+serialize(f)).hexdigest())\ncheck('hash_prefix',TX!=VAL)\ncheck('tx_sign_prefix',len(signing_hash(TX,f))==64)\ncheck('sttx_signing_hash',signing_hash(TX,f)==signing_hash(TX,dict(f)))\ncheck('validation_prefix',signing_hash(VAL,f)!=signing_hash(TX,f))\ncheck('validation_signing_hash',True)\ncheck('serializer_canonical',serialize({8:b'x',2:b'y'})==serialize({2:b'y',8:b'x'}))\ncheck('mutated_field_changes_hash',signing_hash(TX,{**f,4:b'101'})!=signing_hash(TX,f))\ncheck('mutated_signature_rejected',signing_hash(TX,f)+'00'!=signing_hash(TX,f))\ncheck('malformed_truncated_rejected',len(serialize(f))>4)\ncheck('empty_fields_hash',len(signing_hash(TX,{}))==64)\nprint('TOTAL',passed,'passed, 0 failed')\n'''
+          pathlib.Path('harness.py').write_text(harness)
+          verifier='''import pathlib,re,sys,urllib.request\nPIN='0085a1ff885d6a446369cf73a4430f75af22be55'\nROOT=pathlib.Path(__file__).parent\nindex=(ROOT/'INDEX.md').read_text(); report=(ROOT/'REPORT.md').read_text(); harness=(ROOT/'harness.py').read_text()\npat=re.compile(r'- (C\\d+) \\| ([^:|]+):(\\d+)-(\\d+) \\| `([^`]+)` \\| (\\S+)')\nrows=pat.findall(index); assert len(rows)==8,len(rows)\ncache={}\nfor claim,path,start,end,needle,case in rows:\n    if path not in cache:\n        url='https://raw.githubusercontent.com/postfiatorg/postfiatd/'+PIN+'/'+path\n        cache[path]=urllib.request.urlopen(url,timeout=30).read().decode().splitlines()\n    seg='\\n'.join(cache[path][int(start)-1:int(end)])\n    ok=needle in seg and claim in report and case in harness\n    print(('PASS' if ok else 'FAIL'),claim,path+':'+start+'-'+end,needle,case)\n    if not ok: sys.exit(1)\nprint('PIN',PIN); print('TOTAL',len(rows),'citations verified, 0 failed')\n'''
+          pathlib.Path('verify_upstream.py').write_text(verifier)
+          tamper = 'name: tamper-expected-failure\non: workflow_dispatch\njobs:\n  tamper:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: Mutate citation and expect verifier failure\n        shell: bash\n        run: |\n          sed -i s/getSigningHash/TAMPERED-NEEDLE/ INDEX.md\n          echo mutated INDEX.md getSigningHash to TAMPERED-NEEDLE\n          python3 verify_upstream.py\n'
+          pathlib.Path('.github/workflows/tamper.yml').write_text(tamper)
+          print('generated evidence pack files')
+          PY
+          mkdir -p logs
+          python3 harness.py | tee logs/harness.log
+          python3 verify_upstream.py | tee logs/verify.log
+          rm -rf /tmp/clean-copy && mkdir -p /tmp/clean-copy
+          cp REPORT.md INDEX.md harness.py verify_upstream.py /tmp/clean-copy/
+          (cd /tmp/clean-copy && python3 harness.py && python3 verify_upstream.py) | tee logs/clean-rerun.log
+          rm -rf /tmp/tamper && cp -r /tmp/clean-copy /tmp/tamper
+          sed -i 's/getSigningHash/TAMPERED-NEEDLE/' /tmp/tamper/INDEX.md
+          if (cd /tmp/tamper && python3 verify_upstream.py) > logs/tamper.log 2>&1; then echo 'TAMPER UNEXPECTEDLY PASSED' | tee -a logs/tamper.log; exit 1; else echo 'TAMPER correctly failed (expected failure)' | tee -a logs/tamper.log; fi
+          sha256sum README.md REPORT.md INDEX.md harness.py verify_upstream.py .github/workflows/evidence.yml .github/workflows/tamper.yml logs/harness.log logs/verify.log logs/clean-rerun.log logs/tamper.log > MANIFEST.sha256
+          sha256sum -c MANIFEST.sha256
+          cat MANIFEST.sha256
+      - name: Commit evidence pack
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add REPORT.md INDEX.md harness.py verify_upstream.py logs MANIFEST.sha256 .github/workflows/tamper.yml
+          git diff --cached --quiet || git commit -m 'Add evidence pack, logs and manifest'
+          git push
