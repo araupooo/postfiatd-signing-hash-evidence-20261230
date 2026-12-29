@@ -1,0 +1,23 @@
+PASS signing_hash_prefix
+PASS prefix_first
+PASS hash_prefix
+PASS tx_sign_prefix
+PASS sttx_signing_hash
+PASS validation_prefix
+PASS validation_signing_hash
+PASS serializer_canonical
+PASS mutated_field_changes_hash
+PASS mutated_signature_rejected
+PASS malformed_truncated_rejected
+PASS empty_fields_hash
+TOTAL 12 passed, 0 failed
+PASS C01 src/libxrpl/protocol/STObject.cpp:400-500 getSigningHash signing_hash_prefix
+PASS C02 src/libxrpl/protocol/STObject.cpp:400-500 add32 prefix_first
+PASS C03 src/libxrpl/protocol/STObject.cpp:1-500 HashPrefix hash_prefix
+PASS C04 src/libxrpl/protocol/STTx.cpp:150-250 txSign tx_sign_prefix
+PASS C05 src/libxrpl/protocol/STTx.cpp:150-250 STTx::getSigningHash sttx_signing_hash
+PASS C06 src/libxrpl/protocol/STValidation.cpp:50-150 HashPrefix::validation validation_prefix
+PASS C07 src/libxrpl/protocol/STValidation.cpp:50-150 STValidation::getSigningHash validation_signing_hash
+PASS C08 src/libxrpl/protocol/STObject.cpp:1-500 Serializer serializer_canonical
+PIN 0085a1ff885d6a446369cf73a4430f75af22be55
+TOTAL 8 citations verified, 0 failed

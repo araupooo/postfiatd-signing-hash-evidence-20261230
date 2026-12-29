@@ -1,0 +1,13 @@
+PASS signing_hash_prefix
+PASS prefix_first
+PASS hash_prefix
+PASS tx_sign_prefix
+PASS sttx_signing_hash
+PASS validation_prefix
+PASS validation_signing_hash
+PASS serializer_canonical
+PASS mutated_field_changes_hash
+PASS mutated_signature_rejected
+PASS malformed_truncated_rejected
+PASS empty_fields_hash
+TOTAL 12 passed, 0 failed
